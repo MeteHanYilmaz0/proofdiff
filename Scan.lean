@@ -20,7 +20,16 @@ def srcLine (ctx : Parser.InputContext) (stx : Syntax) : Nat :=
 def issue (ctx : Parser.InputContext) (stx : Syntax) (reason : String) : Json :=
   Json.mkObj [("line", toJson (srcLine ctx stx)), ("reason", toJson reason)]
 
-def theoremJson (ctx : Parser.InputContext) (decl : Syntax) : Except String Json := do
+-- Keep dotted selectors injective: a literal dot inside a quoted identifier
+-- is not a namespace separator. Do not reinterpret it as one.
+def namePart? (ident : Syntax) : Option String := do
+  guard ident.isIdent
+  let .str .anonymous part := ident.getId | none
+  guard (!part.isEmpty && !part.contains '.' && part != "_root_")
+  return part
+
+def theoremJson (ctx : Parser.InputContext) (decl : Syntax)
+    (scope : Option String) : Except String Json := do
   if decl.getKind != ``Parser.Command.declaration then
     throw s!"unsupported command {decl.getKind}"
   if decl[0].getPos?.isSome then
@@ -31,7 +40,8 @@ def theoremJson (ctx : Parser.InputContext) (decl : Syntax) : Except String Json
   let ident := thm[1][0]
   if !ident.isIdent || thm[1][1].getPos?.isSome then
     throw "unsupported theorem identifier or explicit universe suffix"
-  let .str .anonymous name := ident.getId | throw "qualified theorem names are not supported"
+  let some leaf := namePart? ident | throw "expected a simple theorem identifier without dots"
+  let name := scope.elim leaf (fun ns => ns ++ "." ++ leaf)
   let signature := thm[2]
   let rhs := thm[3]
   if rhs.getKind != ``Parser.Command.declValSimple ||
@@ -50,6 +60,7 @@ partial def scanCommands (ctx : Parser.InputContext) (env : Environment)
     (start : Parser.ModuleParserState) (initial : MessageLog) : Json := Id.run do
   let mut ps := start
   let mut msgs := initial
+  let mut scope : Option String := none
   let mut entries := #[]
   let mut issues := #[]
   repeat
@@ -60,10 +71,23 @@ partial def scanCommands (ctx : Parser.InputContext) (env : Environment)
       issues := issues.push (issue ctx stx "parser rejected input in standalone mode")
       break
     if stx.getKind == ``Parser.Command.eoi then
+      if let some ns := scope then
+        issues := issues.push (issue ctx stx s!"unclosed namespace {ns}")
       break
-    match theoremJson ctx stx with
-    | .ok entry => entries := entries.push entry
-    | .error reason => issues := issues.push (issue ctx stx reason)
+    if stx.getKind == ``Parser.Command.«namespace» then
+      match scope, namePart? stx[1] with
+      | none, some ns => scope := some ns
+      | _, _ => issues := issues.push (issue ctx stx "expected a single non-nested namespace name")
+    else if stx.getKind == ``Parser.Command.«end» then
+      match scope, namePart? stx[1][0] with
+      | some ns, some closing =>
+        if ns == closing then scope := none
+        else issues := issues.push (issue ctx stx s!"expected end {ns}")
+      | _, _ => issues := issues.push (issue ctx stx "expected a matching named namespace end")
+    else
+      match theoremJson ctx stx scope with
+      | .ok entry => entries := entries.push entry
+      | .error reason => issues := issues.push (issue ctx stx reason)
     if Parser.isTerminalCommand stx then
       break
   return Json.mkObj [("theorems", .arr entries), ("unsupported", .arr issues)]
@@ -104,7 +128,7 @@ def compiledTypes (root moduleName : String) (names : List String) : IO Unit := 
   let env ← importModules (loadExts := true) #[{ module := Name.mkSimple moduleName }] {}
   let ctx : PPContext := { env }
   let ans ← names.mapM fun name => do
-    let some (.thmInfo info) := env.find? (Name.mkSimple name)
+    let some (.thmInfo info) := env.find? ((name.splitOn ".").foldl Name.str .anonymous)
       | throw (IO.userError s!"compiled theorem not found: {name}")
     return (name, ← ctx.runMetaM (describeType info.type))
   IO.println (Json.mkObj ans).compress

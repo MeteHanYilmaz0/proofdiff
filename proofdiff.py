@@ -212,7 +212,7 @@ def main(argv=None):
     parser.add_argument("before", type=Path)
     parser.add_argument("after", type=Path)
     parser.add_argument("--lean", default=os.environ.get("LEAN_BIN", "lean"))
-    parser.add_argument("--theorem", help="select one exact root-level theorem name")
+    parser.add_argument("--theorem", help="select one exact theorem name, e.g. keep or Demo.keep")
     parser.add_argument("--json", action="store_true", dest="as_json")
     args = parser.parse_args(argv)
     lean = str(Path(args.lean).resolve()) if os.path.sep in args.lean else args.lean
