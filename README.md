@@ -16,9 +16,21 @@ If Lean is not on PATH, pass --lean with the executable path or set LEAN_BIN to 
 
 In the fixture, keepAddZero's assumption changes from n ≥ 0 to n > 0 while its conclusion stays n + 0 = n. In proofEdit, only the proof source changes; the displayed compiled type does not. The report separates both changes.
 
+## Selecting a theorem inside a namespace
+
+Wrap a declaration in a named block in both input files:
+
+    namespace Demo
+    theorem keep (n : Nat) : n = n := by rfl
+    end Demo
+
+Use `--theorem Demo.keep`, not `--theorem keep`. Names are matched exactly;
+a root-level `keep` is a different declaration. Moving a theorem from
+`Demo` to another namespace reports a removal and an addition, not a rename.
+
 ## Scope
 
-- The supported subset is standalone root-level, unqualified, plain theorem declarations with a tactic body (:= by). Imports, scoped or modified declarations, explicit universe suffixes, attributes, other commands, and unsupported shapes are rejected with a reason.
+- The supported subset is standalone plain theorems with a tactic body (:= by), either at the root or in non-nested `namespace A` / `end A` blocks. Names in declarations and block delimiters must be single components: explicit dotted declarations, literal dots in quoted identifiers, and `_root_` are not supported. Nested or dotted namespaces, bare `end`, sections, imports, modified declarations, explicit universe suffixes, attributes, other commands, and unsupported shapes are rejected with a reason.
 - ProofDiff takes separate source snapshots, compiles both supported inputs with warnings treated as errors, and only then compares the matched theorems. Compilation failure or unsupported source is not reported as a successful comparison. The selected exact theorem name can also be missing.
 - The output combines Lean parser syntax, exact source excerpts, and a readable display of compiled binders and the conclusion. It is **not** a proof of logical equivalence, an API compatibility result, or a proof certificate. Binder renaming or notation changes can affect the comparison.
 - Only compile trusted local Lean files. Elaboration runs Lean code; this tool is not a sandbox. It rejects direct proof holes reported by Lean as warnings but does not audit all axioms.

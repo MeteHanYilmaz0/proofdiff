@@ -79,13 +79,43 @@ class ProofDiffTest(unittest.TestCase):
         self.assertIn("sorry", result.stdout)
 
     def test_unsupported_scope_commands_never_look_fully_checked(self):
-        a = "namespace A\ntheorem scoped : True := by trivial\nend A\n"
+        a = "section A\ntheorem scoped : True := by trivial\nend A\n"
         result = self.compare(a, a)
         self.assertEqual(result.returncode, 3, result.stderr)
         report = json.loads(result.stdout)
         self.assertTrue(report["unsupported"]["before"])
         self.assertTrue(report["unsupported"]["after"])
         self.assertEqual(report["theorems"], [])
+
+    def test_namespace_selection_reads_the_exact_compiled_declaration(self):
+        before = ("theorem keep : True := by trivial\n"
+                  "namespace A\ntheorem keep (n : Nat) : n = n := by rfl\nend A\n")
+        after = before.replace("n = n", "n + 0 = n")
+        result = self.compare(before, after, "--theorem", "A.keep")
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["selection"], {"name": "A.keep", "before": True, "after": True})
+        [item] = report["theorems"]
+        self.assertEqual(item["compiled_changes"], ["conclusion"])
+        self.assertEqual(item["before"]["compiled_type"]["conclusion"], "n = n")
+        self.assertEqual(item["after"]["compiled_type"]["conclusion"], "n + 0 = n")
+
+    def test_namespace_rename_is_not_a_short_name_match(self):
+        a = "namespace A\ntheorem keep : True := by trivial\nend A\n"
+        result = self.compare(a, a.replace("A", "B"), "--theorem", "A.keep")
+        self.assertEqual(result.returncode, 4, result.stderr or result.stdout)
+        self.assertEqual(json.loads(result.stdout)["theorems"][0]["changes"], ["removed"])
+
+    def test_unsupported_namespace_forms_fail_closed(self):
+        for source in ("namespace A\nend B", "namespace A", "end A", "namespace A.B\nend A.B",
+                       "namespace A\nnamespace B\nend B\nend A", "namespace A\nend",
+                       "theorem «A.keep» : True := by trivial", "namespace _root_\nend _root_"):
+            with self.subTest(source=source):
+                result = self.compare(source + "\n", "")
+                self.assertEqual(result.returncode, 3, result.stderr or result.stdout)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["compile"]["before"]["status"], "not-run")
+                self.assertEqual(report["theorems"], [])
 
     def test_added_and_removed_names(self):
         a = "theorem first : True := by trivial\n"
